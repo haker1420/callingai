@@ -422,7 +422,7 @@ router.post('/api/ivr/campaigns', authenticateToken, async (req: AuthRequest, re
       maxRetries = 2,
       retryDelayMinutes = 15,
       callingHoursOnly = true,
-      amdEnabled = true,
+      amdEnabled = false,
       contacts = [],
     } = req.body || {};
 
@@ -596,7 +596,7 @@ async function runIvrCampaignLoop(campaignId: string) {
           ivrMenu: camp.ivr_menu || {},
           repeatOnTimeout: Boolean(camp.repeat_on_timeout),
           dtmfTimeoutSec: Number(camp.dtmf_timeout_sec) || 6,
-          amdEnabled: camp.amd_enabled !== false,
+          amdEnabled: Boolean(camp.amd_enabled),
         });
         if (resp.status >= 400 || resp.data?.error) {
           await db.execute(sql`

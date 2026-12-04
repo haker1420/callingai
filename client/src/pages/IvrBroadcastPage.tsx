@@ -91,7 +91,7 @@ export default function IvrBroadcastPage() {
   const [maxRetries, setMaxRetries] = useState(2);
   const [retryDelayMinutes, setRetryDelayMinutes] = useState(15);
   const [callingHoursOnly, setCallingHoursOnly] = useState(true);
-  const [amdEnabled, setAmdEnabled] = useState(true);
+  const [amdEnabled, setAmdEnabled] = useState(false);
   const [contactsText, setContactsText] = useState("");
   const [dndInput, setDndInput] = useState("");
   const [ivrMenu, setIvrMenu] = useState<Record<string, IvrMenuRule>>({

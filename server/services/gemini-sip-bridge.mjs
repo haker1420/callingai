@@ -4165,12 +4165,12 @@ async function attachIvrBroadcastMedia(callCtx) {
       callCtx.rtpInPackets = (callCtx.rtpInPackets || 0) + 1;
       recordInboundG711(callCtx, payload, pt);
 
-      // Fast AMD (Voicemail / Switched-Off / Carrier Unreachable Detection) on first 3.2s of audio
+      // Strict AMD: ONLY hang up if explicit carrier/voicemail announcement phrases are transcribed (never cut on silence or human voice)
       if (callCtx.amdEnabled && !callCtx.amdChecked && callCtx.geminiApiKey) {
         if (!callCtx.amdInChunks) callCtx.amdInChunks = [];
         callCtx.amdInChunks.push(Buffer.from(payload));
         const totalBytes = callCtx.amdInChunks.reduce((s, b) => s + b.length, 0);
-        if (totalBytes >= 25600) {
+        if (totalBytes >= 32000) {
           callCtx.amdChecked = true;
           const rawG711 = Buffer.concat(callCtx.amdInChunks);
           callCtx.amdInChunks = null;
@@ -4190,18 +4190,20 @@ async function attachIvrBroadcastMedia(callCtx) {
                   role: 'user',
                   parts: [
                     { inlineData: { mimeType: 'audio/wav', data: wavBuf.toString('base64') } },
-                    { text: 'Listen to the first 3 seconds of this answered phone call. Is it an automated carrier announcement / switched off / not reachable / out of coverage / voicemail greeting (e.g. "number you have dialed", "switched off", "leave a message", "स्विच ऑफ"), OR a real human / silence? Reply ONLY one word: VOICEMAIL or HUMAN.' },
+                    { text: 'Transcribe the exact spoken words in this 4-second phone audio. If silence or unclear, reply SILENCE.' },
                   ],
                 }],
-                generationConfig: { temperature: 0, maxOutputTokens: 10 },
+                generationConfig: { temperature: 0, maxOutputTokens: 40 },
               }),
             }
           )
             .then((r) => r.json())
             .then((j) => {
-              const ans = String(j?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim().toUpperCase();
-              if (ans.includes('VOICEMAIL') && activeCalls.has(callId)) {
-                console.log(`📵 [AMD Voicemail/Switched-Off Detected] Hanging up ${callCtx.dialedNumber} early (Call-ID=${callId})`);
+              const transcript = String(j?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim().toLowerCase();
+              const isCarrierVoicemail =
+                /(switched off|not reachable|out of coverage|currently unavailable|leave a message|after the tone|mailbox is full|number you have dialed|स्विच ऑफ|पहुंच से बाहर|व्यस्त है)/.test(transcript);
+              if (isCarrierVoicemail && activeCalls.has(callId)) {
+                console.log(`📵 [AMD Carrier/Voicemail Confirmed] "${transcript}" -> Hanging up ${callCtx.dialedNumber} (Call-ID=${callId})`);
                 callCtx.amdDetected = true;
                 hangupSipLeg(callCtx);
                 cleanupCall(callId, 'amd-voicemail', 'voicemail');
@@ -4278,7 +4280,7 @@ async function initiateIvrBroadcastCall({
   ivrMenu,
   repeatOnTimeout,
   dtmfTimeoutSec,
-  amdEnabled = true,
+  amdEnabled = false,
 }) {
   let cleanDest = String(toNumber || '').trim().replace(/[^\d+]/g, '');
   const destDigits = cleanDest.replace(/\D/g, '');
