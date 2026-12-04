@@ -4234,7 +4234,7 @@ async function attachIvrBroadcastMedia(callCtx) {
           return;
         }
       } else if (!actionInProgress) {
-        const timeoutMs = (Number(callCtx.dtmfTimeoutSec) || 5) * 1000;
+        const timeoutMs = (Number(callCtx.dtmfTimeoutSec) || 10) * 1000;
         if (elapsedAfterAudio >= timeoutMs) {
           if (callCtx.repeatOnTimeout && !hasRepeated) {
             hasRepeated = true;
@@ -4356,8 +4356,8 @@ async function initiateIvrBroadcastCall({
     ivrMode: mode === 'audio_only' ? 'audio_only' : 'ivr',
     ivrAudioId: audioId,
     ivrMenu: ivrMenu || {},
-    repeatOnTimeout: Boolean(repeatOnTimeout),
-    dtmfTimeoutSec: Number(dtmfTimeoutSec) || 6,
+    repeatOnTimeout: repeatOnTimeout !== false,
+    dtmfTimeoutSec: Number(dtmfTimeoutSec) || 10,
     campaignId: campaignId || null,
     campaignCallId: campaignCallId || null,
     dtmfPressed: null,

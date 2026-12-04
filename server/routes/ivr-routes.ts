@@ -417,8 +417,8 @@ router.post('/api/ivr/campaigns', authenticateToken, async (req: AuthRequest, re
       audioId,
       phoneNumberId = null,
       ivrMenu = {},
-      repeatOnTimeout = false,
-      dtmfTimeoutSec = 6,
+      repeatOnTimeout = true,
+      dtmfTimeoutSec = 10,
       maxRetries = 2,
       retryDelayMinutes = 15,
       callingHoursOnly = true,
@@ -497,7 +497,7 @@ router.post('/api/ivr/campaigns', authenticateToken, async (req: AuthRequest, re
       ) VALUES (
         ${campaignId}, ${userId}, ${String(name).trim()}, ${mode === 'audio_only' ? 'audio_only' : 'ivr'},
         ${audioId}, ${phoneNumberId || null}, ${JSON.stringify(mode === 'ivr' ? ivrMenu : {})}::jsonb,
-        ${Boolean(repeatOnTimeout)}, ${Math.max(3, Math.min(20, Number(dtmfTimeoutSec) || 6))},
+        ${Boolean(repeatOnTimeout)}, ${Math.max(3, Math.min(30, Number(dtmfTimeoutSec) || 10))},
         ${Math.max(0, Math.min(5, Number(maxRetries) || 0))},
         ${Math.max(1, Math.min(1440, Number(retryDelayMinutes) || 15))},
         ${Boolean(callingHoursOnly)}, ${Boolean(amdEnabled)},
@@ -594,8 +594,8 @@ async function runIvrCampaignLoop(campaignId: string) {
           mode: camp.mode,
           audioId: camp.audio_id,
           ivrMenu: camp.ivr_menu || {},
-          repeatOnTimeout: Boolean(camp.repeat_on_timeout),
-          dtmfTimeoutSec: Number(camp.dtmf_timeout_sec) || 6,
+          repeatOnTimeout: camp.repeat_on_timeout !== false,
+          dtmfTimeoutSec: Number(camp.dtmf_timeout_sec) || 10,
           amdEnabled: Boolean(camp.amd_enabled),
         });
         if (resp.status >= 400 || resp.data?.error) {

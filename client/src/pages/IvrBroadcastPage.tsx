@@ -86,8 +86,8 @@ export default function IvrBroadcastPage() {
   const [campMode, setCampMode] = useState<"ivr" | "audio_only">("ivr");
   const [selectedAudioId, setSelectedAudioId] = useState("");
   const [selectedPhoneId, setSelectedPhoneId] = useState("");
-  const [repeatOnTimeout, setRepeatOnTimeout] = useState(false);
-  const [dtmfTimeoutSec, setDtmfTimeoutSec] = useState(6);
+  const [repeatOnTimeout, setRepeatOnTimeout] = useState(true);
+  const [dtmfTimeoutSec, setDtmfTimeoutSec] = useState(10);
   const [maxRetries, setMaxRetries] = useState(2);
   const [retryDelayMinutes, setRetryDelayMinutes] = useState(15);
   const [callingHoursOnly, setCallingHoursOnly] = useState(true);
