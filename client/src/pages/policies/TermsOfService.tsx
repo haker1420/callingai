@@ -60,7 +60,7 @@ export default function TermsOfService() {
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
         <div className="prose prose-slate dark:prose-invert max-w-none">
           <h1 className="text-4xl md:text-5xl font-bold mb-4">Terms of Service</h1>
-          <p className="text-muted-foreground text-lg mb-12">Last updated: December 3, 2025</p>
+          <p className="text-muted-foreground text-lg mb-12">Last updated: December 4, 2026</p>
 
           <section className="mb-12">
             <h2 className="text-3xl font-bold mb-4">1. Acceptance of Terms</h2>
@@ -170,7 +170,14 @@ export default function TermsOfService() {
           <section className="mb-12">
             <h2 className="text-3xl font-bold mb-4">11. Contact</h2>
             <p className="text-lg leading-relaxed mb-4">
-              If you have questions about these Terms, please contact our support team through the application.
+              If you have questions about these Terms of Service or billing/KYC policies, please contact us at{" "}
+              <a href="mailto:info@callingai.in" className="text-indigo-600 dark:text-indigo-400 underline font-medium">
+                info@callingai.in
+              </a>{" "}
+              or visit{" "}
+              <a href="https://callingai.in" className="text-indigo-600 dark:text-indigo-400 underline font-medium">
+                https://callingai.in
+              </a>.
             </p>
           </section>
         </div>

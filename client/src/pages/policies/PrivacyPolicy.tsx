@@ -60,7 +60,16 @@ export default function PrivacyPolicy() {
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
         <div className="prose prose-slate dark:prose-invert max-w-none">
           <h1 className="text-4xl md:text-5xl font-bold mb-4">Privacy Policy</h1>
-          <p className="text-muted-foreground text-lg mb-12">Last updated: December 3, 2025</p>
+          <p className="text-muted-foreground text-lg mb-8">Last updated: December 4, 2026</p>
+
+          <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-6 mb-10">
+            <h2 className="text-xl font-bold text-emerald-700 dark:text-emerald-400 mt-0 mb-2">
+              Our Core Privacy Promise: We Never Sell Your Data
+            </h2>
+            <p className="text-base leading-relaxed mb-0">
+              {branding.app_name} <strong>never sells, rents, leases, or trades</strong> your personal information, customer contact lists, phone numbers, call recordings, transcripts, KYC documents, or WhatsApp messages to any third party, data broker, or advertiser. Your business data belongs strictly to you.
+            </p>
+          </div>
 
           <section className="mb-12">
             <h2 className="text-3xl font-bold mb-4">Introduction</h2>
@@ -102,6 +111,25 @@ export default function PrivacyPolicy() {
               <li><strong>Transcripts:</strong> Real-time speech-to-text conversion of conversations</li>
               <li><strong>AI Analysis:</strong> Automated summaries, sentiment analysis, and lead scoring</li>
               <li><strong>Call Metadata:</strong> Duration, timestamps, caller ID, and connection status</li>
+            </ul>
+
+            <h3 className="text-2xl font-semibold mb-3 mt-6">KYC, IVR Audio &amp; Messaging Integrations</h3>
+            <p className="text-lg leading-relaxed mb-4">
+              To comply with telecom regulations and power your automated workflows, we securely process:
+            </p>
+            <ul className="list-disc pl-6 mb-4 space-y-2 text-lg">
+              <li><strong>KYC Verification Documents:</strong> PAN, Aadhaar, and mobile verification details used strictly for identity &amp; regulatory compliance, stored privately with restricted admin access.</li>
+              <li><strong>Uploaded IVR Audio &amp; Templates:</strong> Custom voice recordings and WhatsApp message templates used solely for your approved campaigns.</li>
+              <li><strong>Lead &amp; Webhook Integrations:</strong> Lead data received from Meta Lead Ads, Shopify, IndiaMART, Google Sheets, or your CRM APIs is processed only to execute your configured calls and syncs.</li>
+            </ul>
+          </section>
+
+          <section className="mb-12">
+            <h2 className="text-3xl font-bold mb-4">No Data Selling &amp; Zero AI Training on Your Private Data</h2>
+            <ul className="list-disc pl-6 mb-4 space-y-2 text-lg">
+              <li><strong>Never Sold or Shared for Ads:</strong> We do not sell, rent, or monetize your contact lists, call logs, or customer phone numbers under any circumstances.</li>
+              <li><strong>Isolated Tenant Data:</strong> Your leads, recordings, transcripts, and API keys are strictly isolated to your workspace and are never shared with other customers.</li>
+              <li><strong>No Public AI Model Training:</strong> We do not use your private call recordings, transcripts, or knowledge base documents to train public foundation models.</li>
             </ul>
           </section>
 
@@ -189,8 +217,22 @@ export default function PrivacyPolicy() {
           <section className="mb-12">
             <h2 className="text-3xl font-bold mb-4">Contact Us</h2>
             <p className="text-lg leading-relaxed mb-4">
-              If you have any questions about this Privacy Policy or our data practices, please contact our support team through the application or visit our contact page.
+              If you have any questions about this Privacy Policy, our data practices, or would like to request data access or deletion, please contact us:
             </p>
+            <div className="rounded-xl border bg-muted/30 p-5 space-y-2 text-base">
+              <p className="mb-0">
+                <strong>Email:</strong>{" "}
+                <a href="mailto:info@callingai.in" className="text-indigo-600 dark:text-indigo-400 underline font-medium">
+                  info@callingai.in
+                </a>
+              </p>
+              <p className="mb-0">
+                <strong>Website:</strong>{" "}
+                <a href="https://callingai.in" className="text-indigo-600 dark:text-indigo-400 underline font-medium">
+                  https://callingai.in
+                </a>
+              </p>
+            </div>
           </section>
         </div>
       </div>
