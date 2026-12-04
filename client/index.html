@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <script>
+    window.onerror = function (msg, src, line, col, err) {
+      if (err instanceof SyntaxError || (typeof msg === 'string' && msg.indexOf('SyntaxError') !== -1)) {
+        if (!err || !err.stack || !err.stack.includes(' at ')) {
+          return true;
+        }
+      }
+      return false;
+    };
+    window.addEventListener("error", function (evt) {
+      if (!evt.error || (evt.error instanceof SyntaxError && (!evt.error.stack || !evt.error.stack.includes(" at ")))) {
+        evt.stopImmediatePropagation();
+        evt.preventDefault();
+        return;
+      }
+    }, true);
+  </script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1" />
+  <meta name="google-site-verification" content="Rd8BzPvVdaNSTGNJbHpxbTl_AyXXAYoCIi_fkWBKiJQ" />
+  <title>CallingAI — AI Voice Agents, Softphone Dialer &amp; WhatsApp API</title>
+  <meta name="description" content="Automate outbound &amp; inbound calls with Hindi &amp; English AI voice agents, browser human dialer, live call takeover, MP3 recordings &amp; WhatsApp API. Pay-as-you-go." />
+  <meta name="keywords" content="CallingAI, AI voice agents India, automated calling software, AI telecalling, human softphone dialer, live call takeover, AI cold calling, bulk voice calling, WhatsApp calling automation, call recording AI summary, cloud call center software, voice AI API, Hindi AI voice agent, lead qualification AI" />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="https://callingai.in" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="CallingAI" />
+  <meta property="og:url" content="https://callingai.in" />
+  <meta property="og:title" content="CallingAI — AI Voice Agents, Softphone Dialer &amp; WhatsApp API" />
+  <meta property="og:description" content="Automate outbound &amp; inbound calls with Hindi &amp; English AI voice agents, browser human dialer, live call takeover, MP3 recordings &amp; WhatsApp API." />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="CallingAI — AI Voice Agents, Softphone Dialer &amp; WhatsApp API" />
+  <meta name="twitter:description" content="Automate outbound &amp; inbound calls with Hindi &amp; English AI voice agents, browser human dialer, live call takeover, MP3 recordings &amp; WhatsApp API." />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Organization",
+        "name": "CallingAI",
+        "url": "https://callingai.in",
+        "description": "All-in-one AI Voice Calling, Browser Human Softphone Dialer, Live Call Monitor & Takeover, Cloud MP3 Recording, Employee Call Center Panel, and WhatsApp API platform."
+      },
+      {
+        "@type": "SoftwareApplication",
+        "name": "CallingAI",
+        "applicationCategory": "BusinessApplication",
+        "operatingSystem": "Web",
+        "url": "https://callingai.in",
+        "description": "AI Voice Agents for automated inbound & outbound calls in Hindi, English & multilingual voices, paired with a browser human softphone dialer, silent listen-in & live takeover, MP3 cloud recordings, and WhatsApp automation.",
+        "offers": {
+          "@type": "Offer",
+          "priceCurrency": "INR",
+          "availability": "https://schema.org/InStock"
+        }
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "What is CallingAI?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "CallingAI is an all-in-one AI Voice Agent, Browser Human Softphone Dialer, Live Call Monitor & Takeover, Cloud MP3 Recording, Employee Role Management, and WhatsApp API platform."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does CallingAI require a monthly subscription?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. CallingAI uses lifetime pay-as-you-go calling credits with no monthly lock-in or credit expiry."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can a human agent take over a live AI call?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Supervisors can silently listen to any active AI call in Live Monitor and click Take Over to speak directly with the customer without dropping the call."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  <link rel="icon" type="image/png" href="/favicon.png" id="dynamic-favicon" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=IBM+Plex+Sans+Arabic:wght@300;400;500;600;700&family=Poppins:wght@300;400;500;600;700&display=swap"
+    rel="stylesheet">
+  <script>
+    (function () {
+      try {
+        var cached = localStorage.getItem('agentlabs-branding:v1');
+        if (cached) {
+          var parsed = JSON.parse(cached);
+          if (parsed.data) {
+            if (parsed.data.app_name) {
+              document.title = parsed.data.app_tagline
+                ? parsed.data.app_name + ' - ' + parsed.data.app_tagline
+                : parsed.data.app_name;
+            }
+            if (parsed.data.favicon_url) {
+              var favicon = document.getElementById('dynamic-favicon');
+              if (favicon) favicon.href = parsed.data.favicon_url;
+            }
+          }
+        }
+      } catch (e) { }
+    })();
+  </script>
+</head>
+
+<body>
+  <div id="root"></div>
+  <script type="module" src="/src/main.tsx"></script>
+
+
+</body>
+
+</html>
