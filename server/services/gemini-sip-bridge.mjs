@@ -1316,34 +1316,98 @@ async function finalizeCallInDb(callCtx) {
       console.log(`💳 [Billing] Deducted ${creditsUsed} min(s) from ${callCtx.user.email} (${aiDurationSec}s AI / ${durationSec}s total • ${tierTag})`);
     }
 
-    // Update IVR campaign call result if this was an IVR broadcast call
+    // Update IVR campaign call result + Smart Auto-Retry / DND Opt-Out
     if (callCtx.isIvrCall && callCtx.campaignCallId) {
-      await pool.query(
-        `UPDATE ivr_campaign_calls
-         SET status = $1,
-             dtmf_pressed = COALESCE($2, dtmf_pressed),
-             action_taken = COALESCE($3, action_taken),
-             duration_sec = $4,
-             credits_used = $5,
-             call_id = $6,
-             updated_at = NOW()
-         WHERE id = $7`,
-        [
-          finalStatus,
-          callCtx.dtmfPressed || null,
-          callCtx.ivrActionTaken || null,
-          durationSec,
-          creditsUsed,
-          dbCallId,
-          callCtx.campaignCallId,
-        ]
-      ).catch((e) => console.error('❌ [IVR Call Update Err]:', e.message));
+      let effectiveStatus = callCtx.amdDetected ? 'voicemail' : finalStatus;
+      let retryScheduled = false;
+
+      if (
+        callCtx.campaignId &&
+        ['no-answer', 'busy', 'failed', 'voicemail'].includes(effectiveStatus)
+      ) {
+        try {
+          const campMeta = await pool.query(
+            `SELECT c.max_retries, c.retry_delay_minutes, cc.retry_count
+             FROM ivr_campaigns c
+             JOIN ivr_campaign_calls cc ON cc.campaign_id = c.id
+             WHERE c.id = $1 AND cc.id = $2
+             LIMIT 1`,
+            [callCtx.campaignId, callCtx.campaignCallId]
+          );
+          const row = campMeta.rows[0];
+          const maxR = Number(row?.max_retries) || 0;
+          const curR = Number(row?.retry_count) || 0;
+          const delayMin = Math.max(1, Number(row?.retry_delay_minutes) || 15);
+          if (curR < maxR) {
+            retryScheduled = true;
+            await pool.query(
+              `UPDATE ivr_campaign_calls
+               SET status = 'retry_pending',
+                   retry_count = retry_count + 1,
+                   next_retry_at = NOW() + ($1 || ' minutes')::interval,
+                   amd_result = COALESCE($2, amd_result),
+                   duration_sec = duration_sec + $3,
+                   credits_used = credits_used + $4,
+                   call_id = $5,
+                   updated_at = NOW()
+               WHERE id = $6`,
+              [
+                String(delayMin),
+                callCtx.amdDetected ? 'voicemail_or_unreachable' : null,
+                durationSec,
+                creditsUsed,
+                dbCallId,
+                callCtx.campaignCallId,
+              ]
+            );
+            console.log(`🔁 [Smart Retry] Scheduled retry #${curR + 1}/${maxR} for ${callCtx.dialedNumber} in ${delayMin} min(s)`);
+          }
+        } catch (reErr) {
+          console.warn('⚠️ [Smart Retry Err]:', reErr.message);
+        }
+      }
+
+      if (!retryScheduled) {
+        await pool.query(
+          `UPDATE ivr_campaign_calls
+           SET status = $1,
+               dtmf_pressed = COALESCE($2, dtmf_pressed),
+               action_taken = COALESCE($3, action_taken),
+               amd_result = COALESCE($4, amd_result),
+               duration_sec = duration_sec + $5,
+               credits_used = credits_used + $6,
+               call_id = $7,
+               updated_at = NOW()
+           WHERE id = $8`,
+          [
+            effectiveStatus,
+            callCtx.dtmfPressed || null,
+            callCtx.ivrActionTaken || null,
+            callCtx.amdDetected ? 'voicemail_or_unreachable' : null,
+            durationSec,
+            creditsUsed,
+            dbCallId,
+            callCtx.campaignCallId,
+          ]
+        ).catch((e) => console.error('❌ [IVR Call Update Err]:', e.message));
+      }
+
+      // Auto-add to DND blocklist if caller opted out (e.g. pressed 9)
+      if (callCtx.ivrActionTaken === 'opt_out' && callCtx.user?.id && callCtx.dialedNumber) {
+        pool.query(
+          `INSERT INTO dnd_blocklist (id, user_id, phone_number, reason, created_at)
+           VALUES ($1, $2, $3, 'IVR Opt-Out (Pressed ' || COALESCE($4, '9') || ')', NOW())
+           ON CONFLICT (user_id, phone_number) DO NOTHING`,
+          [crypto.randomUUID(), callCtx.user.id, callCtx.dialedNumber, callCtx.dtmfPressed || '9']
+        ).catch(() => {});
+      }
+
       if (callCtx.campaignId) {
         await pool.query(
           `UPDATE ivr_campaigns
            SET completed_contacts = (
              SELECT COUNT(*)::int FROM ivr_campaign_calls
-             WHERE campaign_id = $1 AND status IN ('completed','failed','no-answer','busy')
+             WHERE campaign_id = $1 AND status IN ('completed','failed','no-answer','busy','voicemail','dnd_skipped')
            )
            WHERE id = $1`,
           [callCtx.campaignId]
@@ -4100,6 +4164,52 @@ async function attachIvrBroadcastMedia(callCtx) {
     if (pt === 0 || pt === 8) {
       callCtx.rtpInPackets = (callCtx.rtpInPackets || 0) + 1;
       recordInboundG711(callCtx, payload, pt);
+
+      // Fast AMD (Voicemail / Switched-Off / Carrier Unreachable Detection) on first 3.2s of audio
+      if (callCtx.amdEnabled && !callCtx.amdChecked && callCtx.geminiApiKey) {
+        if (!callCtx.amdInChunks) callCtx.amdInChunks = [];
+        callCtx.amdInChunks.push(Buffer.from(payload));
+        const totalBytes = callCtx.amdInChunks.reduce((s, b) => s + b.length, 0);
+        if (totalBytes >= 25600) {
+          callCtx.amdChecked = true;
+          const rawG711 = Buffer.concat(callCtx.amdInChunks);
+          callCtx.amdInChunks = null;
+          const decodeTable = pt === 8 ? ALAW_DECODE : ULAW_DECODE;
+          const pcm8k = Buffer.allocUnsafe(rawG711.length * 2);
+          for (let i = 0; i < rawG711.length; i++) {
+            pcm8k.writeInt16LE(decodeTable[rawG711[i]], i * 2);
+          }
+          const wavBuf = buildWavFromPcm16(pcm8k, 8000);
+          fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(callCtx.geminiApiKey)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{
+                  role: 'user',
+                  parts: [
+                    { inlineData: { mimeType: 'audio/wav', data: wavBuf.toString('base64') } },
+                    { text: 'Listen to the first 3 seconds of this answered phone call. Is it an automated carrier announcement / switched off / not reachable / out of coverage / voicemail greeting (e.g. "number you have dialed", "switched off", "leave a message", "स्विच ऑफ"), OR a real human / silence? Reply ONLY one word: VOICEMAIL or HUMAN.' },
+                  ],
+                }],
+                generationConfig: { temperature: 0, maxOutputTokens: 10 },
+              }),
+            }
+          )
+            .then((r) => r.json())
+            .then((j) => {
+              const ans = String(j?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim().toUpperCase();
+              if (ans.includes('VOICEMAIL') && activeCalls.has(callId)) {
+                console.log(`📵 [AMD Voicemail/Switched-Off Detected] Hanging up ${callCtx.dialedNumber} early (Call-ID=${callId})`);
+                callCtx.amdDetected = true;
+                hangupSipLeg(callCtx);
+                cleanupCall(callId, 'amd-voicemail', 'voicemail');
+              }
+            })
+            .catch(() => {});
+        }
+      }
     }
   });
 
@@ -4168,8 +4278,12 @@ async function initiateIvrBroadcastCall({
   ivrMenu,
   repeatOnTimeout,
   dtmfTimeoutSec,
+  amdEnabled = true,
 }) {
-  const cleanDest = String(toNumber || '').trim().replace(/[^\d+]/g, '');
+  let cleanDest = String(toNumber || '').trim().replace(/[^\d+]/g, '');
+  const destDigits = cleanDest.replace(/\D/g, '');
+  if (destDigits.length === 10) cleanDest = `+91${destDigits}`;
+  else if (destDigits.length >= 11 && !cleanDest.startsWith('+')) cleanDest = `+${destDigits}`;
   if (!cleanDest || normalizeDigits(cleanDest).length < 7) {
     throw new Error('Invalid destination phone number.');
   }
@@ -4192,21 +4306,28 @@ async function initiateIvrBroadcastCall({
       [phoneNumberId, userId]
     );
     phoneRow = pRes.rows[0];
-  } else {
+  }
+  if (!phoneRow) {
     const pRes = await pool.query(
       'SELECT * FROM user_sip_phone_numbers WHERE user_id = $1 AND is_active = true ORDER BY created_at ASC LIMIT 1',
       [userId]
     );
     phoneRow = pRes.rows[0];
   }
-  if (!phoneRow) throw new Error('No active SIP phone number configured.');
+  if (!phoneRow && (user.role === 'admin' || user.role === 'super_admin')) {
+    const pRes = await pool.query(
+      'SELECT * FROM user_sip_phone_numbers WHERE is_active = true ORDER BY created_at ASC LIMIT 1'
+    );
+    phoneRow = pRes.rows[0];
+  }
+  if (!phoneRow) throw new Error('No active SIP phone number configured. Select or add a Caller ID in Phone Numbers.');
 
   let gwRow;
   if (phoneRow.gateway_id) {
     const gRes = await pool.query('SELECT * FROM user_sip_gateways WHERE id = $1 LIMIT 1', [phoneRow.gateway_id]);
     gwRow = gRes.rows[0];
   } else {
-    const gRes = await pool.query('SELECT * FROM user_sip_gateways WHERE user_id = $1 ORDER BY is_active DESC, created_at ASC LIMIT 1', [userId]);
+    const gRes = await pool.query('SELECT * FROM user_sip_gateways WHERE user_id = $1 ORDER BY is_active DESC, created_at ASC LIMIT 1', [phoneRow.user_id || userId]);
     gwRow = gRes.rows[0];
   }
   if (!gwRow || !gwRow.proxy || !gwRow.username || !gwRow.password) {
@@ -4260,6 +4381,10 @@ async function initiateIvrBroadcastCall({
     contactName: contactName || null,
     user,
     agent: null,
+    geminiApiKey: adminCfg.apiKey,
+    amdEnabled: Boolean(amdEnabled),
+    amdChecked: false,
+    amdDetected: false,
     geminiModel: 'ivr-broadcast',
     audioTier: 'ivr',
     audioTierLabel: 'IVR Broadcast',
@@ -4293,7 +4418,7 @@ async function initiateIvrBroadcastCall({
       sendOutboundCancel(callCtx);
       cleanupCall(callId, 'no-answer', 'no-answer');
     }
-  }, 40_000);
+  }, 50_000);
 
   // Preload & decode G.711 audio BEFORE dialing so playback starts immediately on call pickup (0ms delay!)
   await Promise.all([

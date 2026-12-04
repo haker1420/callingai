@@ -31,6 +31,8 @@ import {
   Eye,
   FileSpreadsheet,
   Download,
+  ShieldAlert,
+  RefreshCw,
 } from "lucide-react";
 
 interface IvrAudio {
@@ -83,9 +85,15 @@ export default function IvrBroadcastPage() {
   const [campName, setCampName] = useState("");
   const [campMode, setCampMode] = useState<"ivr" | "audio_only">("ivr");
   const [selectedAudioId, setSelectedAudioId] = useState("");
+  const [selectedPhoneId, setSelectedPhoneId] = useState("");
   const [repeatOnTimeout, setRepeatOnTimeout] = useState(false);
   const [dtmfTimeoutSec, setDtmfTimeoutSec] = useState(6);
+  const [maxRetries, setMaxRetries] = useState(2);
+  const [retryDelayMinutes, setRetryDelayMinutes] = useState(15);
+  const [callingHoursOnly, setCallingHoursOnly] = useState(true);
+  const [amdEnabled, setAmdEnabled] = useState(true);
   const [contactsText, setContactsText] = useState("");
+  const [dndInput, setDndInput] = useState("");
   const [ivrMenu, setIvrMenu] = useState<Record<string, IvrMenuRule>>({
     "1": { action: "send_whatsapp" },
     "2": { action: "confirm" },
@@ -105,6 +113,12 @@ export default function IvrBroadcastPage() {
   const { data: waTplData } = useQuery<{ templates: Array<{ id: string; name: string; template_type: string }> }>({
     queryKey: ["/api/whatsapp/templates"],
   });
+  const { data: dialerCfg } = useQuery<{ phoneNumbers?: Array<{ id: string; phoneNumber: string; label?: string }> }>({
+    queryKey: ["/api/dialer/config"],
+  });
+  const { data: dndData } = useQuery<{ items: Array<{ id: string; phone_number: string; reason: string; created_at: string }> }>({
+    queryKey: ["/api/dnd"],
+  });
   const { data: campCallsData, isLoading: campCallsLoading } = useQuery<{ calls: any[] }>({
     queryKey: ["/api/ivr/campaigns", inspectCampId, "calls"],
     queryFn: async () => {
@@ -118,6 +132,8 @@ export default function IvrBroadcastPage() {
   const approvedAudios = audios.filter((a) => a.status === "approved");
   const campaigns = campData?.campaigns || [];
   const waTemplates = waTplData?.templates || [];
+  const callerIds = dialerCfg?.phoneNumbers || [];
+  const dndItems = dndData?.items || [];
 
   const handleUploadAudio = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -183,9 +199,14 @@ export default function IvrBroadcastPage() {
         name: campName,
         mode: campMode,
         audioId: selectedAudioId,
+        phoneNumberId: selectedPhoneId || callerIds[0]?.id || null,
         ivrMenu: campMode === "ivr" ? ivrMenu : {},
         repeatOnTimeout,
         dtmfTimeoutSec,
+        maxRetries,
+        retryDelayMinutes,
+        callingHoursOnly,
+        amdEnabled,
         contacts,
       });
       const json = await res.json();
@@ -240,6 +261,28 @@ export default function IvrBroadcastPage() {
       queryClient.invalidateQueries({ queryKey: ["/api/ivr/campaigns"] });
       toast({ title: "Campaign Deleted" });
     },
+  });
+
+  const addDndMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/dnd", { phoneNumber: dndInput, reason: "Manual DND" });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to add DND");
+      return json;
+    },
+    onSuccess: () => {
+      setDndInput("");
+      queryClient.invalidateQueries({ queryKey: ["/api/dnd"] });
+      toast({ title: "Added to DND Opt-Out List" });
+    },
+    onError: (err: any) => toast({ title: "Error", description: err?.message, variant: "destructive" }),
+  });
+
+  const removeDndMutation = useMutation({
+    mutationFn: async (id: string) => {
+      await apiRequest("DELETE", `/api/dnd/${id}`);
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/dnd"] }),
   });
 
   const updateRule = (digit: string, patch: Partial<IvrMenuRule>) => {
@@ -355,6 +398,10 @@ export default function IvrBroadcastPage() {
             <Volume2 className="h-4 w-4" />
             Audio Library ({audios.length})
           </TabsTrigger>
+          <TabsTrigger value="dnd" className="gap-1.5">
+            <ShieldAlert className="h-4 w-4 text-rose-500" />
+            DND Opt-Out ({dndItems.length})
+          </TabsTrigger>
         </TabsList>
 
         {/* TAB 1: IVR CAMPAIGNS */}
@@ -367,7 +414,7 @@ export default function IvrBroadcastPage() {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                 <div className="space-y-1.5">
                   <Label>Campaign Name *</Label>
                   <Input
@@ -375,6 +422,21 @@ export default function IvrBroadcastPage() {
                     onChange={(e) => setCampName(e.target.value)}
                     placeholder="e.g. Weekend Offer IVR Blast"
                   />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Caller ID (Dial From)</Label>
+                  <Select value={selectedPhoneId || callerIds[0]?.id || ""} onValueChange={setSelectedPhoneId}>
+                    <SelectTrigger>
+                      <SelectValue placeholder={callerIds.length ? "Select Caller ID" : "Auto-select line"} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {callerIds.map((p) => (
+                        <SelectItem key={p.id} value={p.id}>
+                          {p.phoneNumber} {p.label ? `(${p.label})` : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
                 <div className="space-y-1.5">
                   <Label>Broadcast Mode</Label>
@@ -400,6 +462,44 @@ export default function IvrBroadcastPage() {
                       ))}
                     </SelectContent>
                   </Select>
+                </div>
+              </div>
+
+              {/* Smart Auto-Retry + Voicemail/AMD + TRAI Calling Hours */}
+              <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3.5 grid grid-cols-1 md:grid-cols-12 gap-3 items-center text-xs">
+                <div className="md:col-span-3 space-y-1">
+                  <Label className="text-xs flex items-center gap-1">
+                    <RefreshCw className="h-3 w-3 text-emerald-600" /> Auto-Retry Unanswered
+                  </Label>
+                  <Select value={String(maxRetries)} onValueChange={(v) => setMaxRetries(Number(v))}>
+                    <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="0">No Retry (1 Attempt)</SelectItem>
+                      <SelectItem value="1">1 Retry (2 Attempts)</SelectItem>
+                      <SelectItem value="2">2 Retries (3 Attempts)</SelectItem>
+                      <SelectItem value="3">3 Retries (4 Attempts)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="md:col-span-3 space-y-1">
+                  <Label className="text-xs">Retry Delay</Label>
+                  <Select value={String(retryDelayMinutes)} onValueChange={(v) => setRetryDelayMinutes(Number(v))}>
+                    <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="5">After 5 minutes</SelectItem>
+                      <SelectItem value="15">After 15 minutes</SelectItem>
+                      <SelectItem value="60">After 1 hour</SelectItem>
+                      <SelectItem value="120">After 2 hours</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="md:col-span-3 flex items-center gap-2 pt-3 md:pt-4">
+                  <Switch checked={amdEnabled} onCheckedChange={setAmdEnabled} />
+                  <span>Voicemail / Switched-Off Auto-Hangup</span>
+                </div>
+                <div className="md:col-span-3 flex items-center gap-2 pt-3 md:pt-4">
+                  <Switch checked={callingHoursOnly} onCheckedChange={setCallingHoursOnly} />
+                  <span>TRAI Hours (9 AM–9 PM IST)</span>
                 </div>
               </div>
 
@@ -774,6 +874,52 @@ export default function IvrBroadcastPage() {
             </Card>
           </div>
         </TabsContent>
+
+        {/* TAB 3: DND OPT-OUT BLOCKLIST */}
+        <TabsContent value="dnd" className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-lg flex items-center gap-2">
+                <ShieldAlert className="h-5 w-5 text-rose-500" />
+                DND / Opt-Out Blocklist ({dndItems.length})
+              </CardTitle>
+              <CardDescription>
+                Numbers added here (or contacts who press 9 for Opt-Out in IVR) are automatically skipped in all future campaigns.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex gap-2 max-w-md">
+                <Input
+                  value={dndInput}
+                  onChange={(e) => setDndInput(e.target.value)}
+                  placeholder="+919876543210"
+                />
+                <Button onClick={() => addDndMutation.mutate()} disabled={addDndMutation.isPending}>
+                  Add to DND
+                </Button>
+              </div>
+              {dndItems.length === 0 ? (
+                <div className="rounded-xl border border-dashed p-8 text-center text-xs text-muted-foreground">
+                  No DND / opt-out numbers yet.
+                </div>
+              ) : (
+                <div className="divide-y border rounded-xl">
+                  {dndItems.map((item) => (
+                    <div key={item.id} className="p-3 flex items-center justify-between text-xs">
+                      <div>
+                        <span className="font-mono font-semibold">{item.phone_number}</span>
+                        <span className="text-muted-foreground ml-2">• {item.reason}</span>
+                      </div>
+                      <Button size="icon" variant="ghost" className="h-7 w-7 text-rose-500" onClick={() => removeDndMutation.mutate(item.id)}>
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
       </Tabs>
 
       {/* Campaign Call Results Dialog */}
@@ -796,7 +942,11 @@ export default function IvrBroadcastPage() {
                         <span className="font-mono">{c.phone_number}</span>
                       </div>
                       <div className="text-muted-foreground">
-                        Status: <strong>{c.status}</strong> • Duration: <strong>{formatDuration(c.duration_sec)}</strong> • Credits: <strong>{Number(c.credits_used || 0).toFixed(2)}</strong>
+                        Status: <strong>{c.status}</strong>
+                        {c.retry_count > 0 ? ` (Attempt #${c.retry_count + 1})` : ""} • Duration:{" "}
+                        <strong>{formatDuration(c.duration_sec)}</strong> • Credits:{" "}
+                        <strong>{Number(c.credits_used || 0).toFixed(2)}</strong>
+                        {c.amd_result ? ` • AMD: ${c.amd_result}` : ""}
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5 flex-wrap justify-end">

@@ -385,7 +385,8 @@ router.get('/api/ivr/campaigns', authenticateToken, async (req: AuthRequest, res
              a.title AS audio_title,
              a.status AS audio_status,
              (SELECT COUNT(*)::int FROM ivr_campaign_calls cc WHERE cc.campaign_id = c.id AND cc.status = 'completed') AS answered_count,
-             (SELECT COUNT(*)::int FROM ivr_campaign_calls cc WHERE cc.campaign_id = c.id AND cc.status IN ('failed','no-answer')) AS failed_count,
+             (SELECT COUNT(*)::int FROM ivr_campaign_calls cc WHERE cc.campaign_id = c.id AND cc.status IN ('failed','no-answer','voicemail')) AS failed_count,
+             (SELECT COUNT(*)::int FROM ivr_campaign_calls cc WHERE cc.campaign_id = c.id AND cc.status = 'retry_pending') AS retry_pending_count,
              (SELECT COUNT(*)::int FROM ivr_campaign_calls cc WHERE cc.campaign_id = c.id AND cc.whatsapp_sent = true) AS whatsapp_sent_count,
              (SELECT COALESCE(SUM(cc.credits_used), 0)::double precision FROM ivr_campaign_calls cc WHERE cc.campaign_id = c.id) AS total_credits_used,
              (SELECT COALESCE(json_object_agg(d.dtmf_pressed, d.cnt), '{}'::json)
@@ -418,6 +419,10 @@ router.post('/api/ivr/campaigns', authenticateToken, async (req: AuthRequest, re
       ivrMenu = {},
       repeatOnTimeout = false,
       dtmfTimeoutSec = 6,
+      maxRetries = 2,
+      retryDelayMinutes = 15,
+      callingHoursOnly = true,
+      amdEnabled = true,
       contacts = [],
     } = req.body || {};
 
@@ -462,38 +467,53 @@ router.post('/api/ivr/campaigns', authenticateToken, async (req: AuthRequest, re
       }
     }
 
-    // Normalize contacts list
+    // Normalize contacts list (auto-add +91 to 10-digit numbers) & check DND blocklist
     const validContacts = (Array.isArray(contacts) ? contacts : [])
-      .map((c: any) => ({
-        name: String(c?.name || '').trim(),
-        phone: String(c?.phone || '').trim().replace(/[^\d+]/g, ''),
-      }))
+      .map((c: any) => {
+        let rawPhone = String(c?.phone || '').trim().replace(/[^\d+]/g, '');
+        const d = rawPhone.replace(/\D/g, '');
+        if (d.length === 10) rawPhone = `+91${d}`;
+        else if (d.length >= 11 && !rawPhone.startsWith('+')) rawPhone = `+${d}`;
+        return {
+          name: String(c?.name || '').trim(),
+          phone: rawPhone,
+        };
+      })
       .filter((c) => c.phone.replace(/\D/g, '').length >= 7);
 
     if (validContacts.length === 0) {
       return res.status(400).json({ error: 'Please add at least one valid phone number.' });
     }
 
+    const dndRes = await db.execute(sql`SELECT phone_number FROM dnd_blocklist WHERE user_id = ${userId}`);
+    const dndSet = new Set((dndRes.rows || []).map((r: any) => String(r.phone_number).replace(/\D/g, '').slice(-10)));
+
     const campaignId = `ivrc_${crypto.randomBytes(8).toString('hex')}`;
     await db.execute(sql`
       INSERT INTO ivr_campaigns (
         id, user_id, name, mode, audio_id, phone_number_id, ivr_menu,
-        repeat_on_timeout, dtmf_timeout_sec, status, total_contacts, completed_contacts, created_at
+        repeat_on_timeout, dtmf_timeout_sec, max_retries, retry_delay_minutes,
+        calling_hours_only, amd_enabled, status, total_contacts, completed_contacts, created_at
       ) VALUES (
         ${campaignId}, ${userId}, ${String(name).trim()}, ${mode === 'audio_only' ? 'audio_only' : 'ivr'},
         ${audioId}, ${phoneNumberId || null}, ${JSON.stringify(mode === 'ivr' ? ivrMenu : {})}::jsonb,
         ${Boolean(repeatOnTimeout)}, ${Math.max(3, Math.min(20, Number(dtmfTimeoutSec) || 6))},
+        ${Math.max(0, Math.min(5, Number(maxRetries) || 0))},
+        ${Math.max(1, Math.min(1440, Number(retryDelayMinutes) || 15))},
+        ${Boolean(callingHoursOnly)}, ${Boolean(amdEnabled)},
         'draft', ${validContacts.length}, 0, NOW()
       )
     `);
 
     for (const c of validContacts) {
       const callRowId = `ivrcc_${crypto.randomBytes(8).toString('hex')}`;
+      const isDnd = dndSet.has(c.phone.replace(/\D/g, '').slice(-10));
       await db.execute(sql`
         INSERT INTO ivr_campaign_calls (
-          id, campaign_id, user_id, contact_name, phone_number, status, created_at, updated_at
+          id, campaign_id, user_id, contact_name, phone_number, status, error_message, created_at, updated_at
         ) VALUES (
-          ${callRowId}, ${campaignId}, ${userId}, ${c.name || null}, ${c.phone}, 'pending', NOW(), NOW()
+          ${callRowId}, ${campaignId}, ${userId}, ${c.name || null}, ${c.phone},
+          ${isDnd ? 'dnd_skipped' : 'pending'}, ${isDnd ? 'Skipped (DND Opt-Out list)' : null}, NOW(), NOW()
         )
       `);
     }
@@ -505,6 +525,12 @@ router.post('/api/ivr/campaigns', authenticateToken, async (req: AuthRequest, re
   }
 });
 
+function isWithinIstCallingHours(): boolean {
+  const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+  const h = istNow.getUTCHours();
+  return h >= 9 && h < 21; // 9 AM – 9 PM IST
+}
+
 async function runIvrCampaignLoop(campaignId: string) {
   if (activeCampaignRunners.has(campaignId)) return;
   activeCampaignRunners.add(campaignId);
@@ -514,6 +540,12 @@ async function runIvrCampaignLoop(campaignId: string) {
       const cRes = await db.execute(sql`SELECT * FROM ivr_campaigns WHERE id = ${campaignId} LIMIT 1`);
       const camp: any = cRes.rows?.[0];
       if (!camp || camp.status !== 'running') break;
+
+      if (camp.calling_hours_only && !isWithinIstCallingHours()) {
+        await db.execute(sql`UPDATE ivr_campaigns SET status = 'paused' WHERE id = ${campaignId}`);
+        console.log(`🌙 [IVR Campaign ${campaignId}] Paused outside TRAI calling hours (9 AM – 9 PM IST).`);
+        break;
+      }
 
       // Check user credit balance before placing next call
       const uRes = await db.execute(sql`SELECT id, role, credits FROM users WHERE id = ${camp.user_id} LIMIT 1`);
@@ -536,7 +568,16 @@ async function runIvrCampaignLoop(campaignId: string) {
       `);
       const item: any = nextRes.rows?.[0];
       if (!item) {
-        await db.execute(sql`UPDATE ivr_campaigns SET status = 'completed', completed_at = NOW() WHERE id = ${campaignId}`);
+        const retryWait = await db.execute(sql`
+          SELECT COUNT(*)::int AS cnt FROM ivr_campaign_calls
+          WHERE campaign_id = ${campaignId} AND status = 'retry_pending'
+        `);
+        const pendingRetries = Number(retryWait.rows?.[0]?.cnt || 0);
+        if (pendingRetries > 0) {
+          await db.execute(sql`UPDATE ivr_campaigns SET status = 'waiting_retry' WHERE id = ${campaignId}`);
+        } else {
+          await db.execute(sql`UPDATE ivr_campaigns SET status = 'completed', completed_at = NOW() WHERE id = ${campaignId}`);
+        }
         break;
       }
 
@@ -555,6 +596,7 @@ async function runIvrCampaignLoop(campaignId: string) {
           ivrMenu: camp.ivr_menu || {},
           repeatOnTimeout: Boolean(camp.repeat_on_timeout),
           dtmfTimeoutSec: Number(camp.dtmf_timeout_sec) || 6,
+          amdEnabled: camp.amd_enabled !== false,
         });
         if (resp.status >= 400 || resp.data?.error) {
           await db.execute(sql`
@@ -562,9 +604,14 @@ async function runIvrCampaignLoop(campaignId: string) {
             SET status = 'failed', error_message = ${String(resp.data?.error || 'Dial error')}, updated_at = NOW()
             WHERE id = ${item.id}
           `);
-          await db.execute(sql`
-            UPDATE ivr_campaigns SET completed_contacts = completed_contacts + 1 WHERE id = ${campaignId}
-          `);
+        } else {
+          // Wait for this call to finish dialing/ringing/playing (up to 70s) so trunk never gets overloaded
+          for (let w = 0; w < 35; w++) {
+            await new Promise((r) => setTimeout(r, 2000));
+            const stRes = await db.execute(sql`SELECT status FROM ivr_campaign_calls WHERE id = ${item.id} LIMIT 1`);
+            const curSt = stRes.rows?.[0]?.status;
+            if (!curSt || !['dialing', 'in-progress', 'pending'].includes(curSt)) break;
+          }
         }
       } catch (err: any) {
         await db.execute(sql`
@@ -572,18 +619,43 @@ async function runIvrCampaignLoop(campaignId: string) {
           SET status = 'failed', error_message = ${String(err?.message || 'Bridge unavailable')}, updated_at = NOW()
           WHERE id = ${item.id}
         `);
-        await db.execute(sql`
-          UPDATE ivr_campaigns SET completed_contacts = completed_contacts + 1 WHERE id = ${campaignId}
-        `);
       }
 
-      // Pace 4s between calls so SIP channels stay clean
-      await new Promise((r) => setTimeout(r, 4000));
+      await new Promise((r) => setTimeout(r, 1500));
     }
   } finally {
     activeCampaignRunners.delete(campaignId);
   }
 }
+
+// Smart Auto-Retry Scheduler (checks every 60s for retry_pending calls due now)
+setInterval(async () => {
+  try {
+    const dueRes = await db.execute(sql`
+      SELECT DISTINCT cc.campaign_id
+      FROM ivr_campaign_calls cc
+      JOIN ivr_campaigns c ON c.id = cc.campaign_id
+      WHERE cc.status = 'retry_pending'
+        AND cc.next_retry_at <= NOW()
+        AND c.status IN ('waiting_retry', 'running')
+    `);
+    for (const row of dueRes.rows || []) {
+      const cid = String((row as any).campaign_id);
+      const campRes = await db.execute(sql`SELECT calling_hours_only FROM ivr_campaigns WHERE id = ${cid} LIMIT 1`);
+      if (campRes.rows?.[0]?.calling_hours_only && !isWithinIstCallingHours()) continue;
+
+      await db.execute(sql`
+        UPDATE ivr_campaign_calls
+        SET status = 'pending', updated_at = NOW()
+        WHERE campaign_id = ${cid} AND status = 'retry_pending' AND next_retry_at <= NOW()
+      `);
+      await db.execute(sql`UPDATE ivr_campaigns SET status = 'running' WHERE id = ${cid}`);
+      runIvrCampaignLoop(cid).catch(() => {});
+    }
+  } catch (e: any) {
+    console.warn('[Smart Retry Cron]', e?.message);
+  }
+}, 60_000);
 
 router.post('/api/ivr/campaigns/:id/start', authenticateToken, async (req: AuthRequest, res: Response) => {
   try {
@@ -644,6 +716,50 @@ router.delete('/api/ivr/campaigns/:id', authenticateToken, async (req: AuthReque
     res.json({ success: true });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Failed to delete IVR campaign' });
+  }
+});
+
+// ─── 3b. DND / Opt-Out Blocklist APIs ─────────────────────────────────────────
+router.get('/api/dnd', authenticateToken, async (req: AuthRequest, res: Response) => {
+  try {
+    const r = await db.execute(sql`
+      SELECT id, phone_number, reason, created_at
+      FROM dnd_blocklist
+      WHERE user_id = ${req.userId!}
+      ORDER BY created_at DESC
+    `);
+    res.json({ items: r.rows || [] });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Failed to load DND list' });
+  }
+});
+
+router.post('/api/dnd', authenticateToken, async (req: AuthRequest, res: Response) => {
+  try {
+    let clean = String(req.body?.phoneNumber || '').trim().replace(/[^\d+]/g, '');
+    const d = clean.replace(/\D/g, '');
+    if (d.length === 10) clean = `+91${d}`;
+    else if (d.length >= 11 && !clean.startsWith('+')) clean = `+${d}`;
+    if (d.length < 7) return res.status(400).json({ error: 'Valid phone number required' });
+    const reason = String(req.body?.reason || 'Manual DND').trim();
+
+    await db.execute(sql`
+      INSERT INTO dnd_blocklist (id, user_id, phone_number, reason, created_at)
+      VALUES (${`dnd_${crypto.randomBytes(8).toString('hex')}`}, ${req.userId!}, ${clean}, ${reason}, NOW())
+      ON CONFLICT (user_id, phone_number) DO NOTHING
+    `);
+    res.json({ success: true, phoneNumber: clean });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Failed to add DND number' });
+  }
+});
+
+router.delete('/api/dnd/:id', authenticateToken, async (req: AuthRequest, res: Response) => {
+  try {
+    await db.execute(sql`DELETE FROM dnd_blocklist WHERE id = ${req.params.id} AND user_id = ${req.userId!}`);
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Failed to remove DND number' });
   }
 });
 
