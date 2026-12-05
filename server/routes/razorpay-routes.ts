@@ -284,11 +284,25 @@ router.post('/create-order', authenticateToken, async (req: AuthRequest, res: Re
       return res.status(404).json({ error: 'Credit package not found' });
     }
 
-    // Use razorpayPrice (INR) for Razorpay
-    const inrPrice = pkg.razorpayPrice ? parseFloat(pkg.razorpayPrice.toString()) : 0;
-    if (inrPrice <= 0) {
+    // Use razorpayPrice (INR) for Razorpay + apply Admin-configured Tax / GST
+    const baseAmount = pkg.razorpayPrice ? parseFloat(pkg.razorpayPrice.toString()) : 0;
+    if (baseAmount <= 0) {
       return res.status(400).json({ error: 'Credit package does not have an INR price configured for Razorpay' });
     }
+
+    const [taxEnabledSetting, taxLabelSetting, gstPercentSetting, companyGstinSetting] = await Promise.all([
+      storage.getGlobalSetting('tax_enabled'),
+      storage.getGlobalSetting('tax_label'),
+      storage.getGlobalSetting('razorpay_gst_percent'),
+      storage.getGlobalSetting('company_gstin'),
+    ]);
+    const taxEnabled = taxEnabledSetting?.value !== false && taxEnabledSetting?.value !== 'false';
+    const taxLabel = String(taxLabelSetting?.value || 'GST').replace(/^"|"$/g, '').trim() || 'GST';
+    const rawPct = parseFloat(String(gstPercentSetting?.value ?? '18').replace(/^"|"$/g, ''));
+    const gstPercent = taxEnabled && !isNaN(rawPct) && rawPct > 0 ? rawPct : 0;
+    const gstAmount = Number(((baseAmount * gstPercent) / 100).toFixed(2));
+    const totalAmount = Number((baseAmount + gstAmount).toFixed(2));
+    const companyGstin = String(companyGstinSetting?.value || '').replace(/^"|"$/g, '').trim();
 
     const keyId = await getRazorpayKeyId();
     const isTestSandbox = keyId === 'rzp_test_TESTMODE';
@@ -297,8 +311,13 @@ router.post('/create-order', authenticateToken, async (req: AuthRequest, res: Re
       const orderId = `order_test_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       return res.json({
         orderId,
-        amount: inrPrice.toFixed(2),
-        amountPaise: Math.round(inrPrice * 100),
+        baseAmount: baseAmount.toFixed(2),
+        gstPercent,
+        gstAmount: gstAmount > 0 ? gstAmount.toFixed(2) : undefined,
+        taxLabel,
+        companyGstin: companyGstin || undefined,
+        amount: totalAmount.toFixed(2),
+        amountPaise: Math.round(totalAmount * 100),
         currency: 'INR',
         packageName: pkg.name,
         credits: pkg.credits,
@@ -313,7 +332,7 @@ router.post('/create-order', authenticateToken, async (req: AuthRequest, res: Re
     const receipt = `cr_${shortUserId}_${timestamp}`;
 
     const order = await createRazorpayOrder({
-      amount: inrPrice,
+      amount: totalAmount,
       currency: 'INR',
       receipt,
       notes: {
@@ -321,12 +340,21 @@ router.post('/create-order', authenticateToken, async (req: AuthRequest, res: Re
         packageId,
         credits: pkg.credits.toString(),
         type: 'credits',
+        baseAmount: baseAmount.toFixed(2),
+        gstPercent: gstPercent.toString(),
+        gstAmount: gstAmount.toFixed(2),
+        taxLabel,
       },
     });
 
     res.json({
       orderId: order.id,
-      amount: inrPrice.toFixed(2),
+      baseAmount: baseAmount.toFixed(2),
+      gstPercent,
+      gstAmount: gstAmount > 0 ? gstAmount.toFixed(2) : undefined,
+      taxLabel,
+      companyGstin: companyGstin || undefined,
+      amount: totalAmount.toFixed(2),
       amountPaise: order.amount,
       currency: order.currency || 'INR',
       packageName: pkg.name,

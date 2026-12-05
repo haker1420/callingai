@@ -62,7 +62,10 @@ interface Settings {
   gemini_hd_rate?: string | number;
   human_dialer_rate?: string | number;
   ivr_broadcast_rate?: string | number;
+  tax_enabled?: boolean;
+  tax_label?: string;
   razorpay_gst_percent?: string | number;
+  company_gstin?: string;
   gemini_configured?: boolean;
   google_oauth_configured: boolean;
   google_client_id_display: string;
@@ -1812,6 +1815,65 @@ export default function GlobalSettings({ onSwitchTab }: GlobalSettingsProps) {
             {tryvoxStatus.error && (
               <p className="text-xs text-destructive">{tryvoxStatus.error}</p>
             )}
+          </CardContent>
+        </Card>
+
+        {/* Tax & GST Settings (Customer Checkout & Invoices) */}
+        <Card id="tax-gst-settings">
+          <CardHeader>
+            <CardTitle className="text-lg">Tax &amp; GST Settings (Checkout)</CardTitle>
+            <CardDescription>
+              Configure Tax / GST percentage and label shown to customers during credit &amp; plan checkout.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="flex items-center justify-between rounded-lg border p-3 bg-muted/30">
+              <div>
+                <Label htmlFor="tax-enabled" className="font-medium">Enable Tax / GST at Checkout</Label>
+                <p className="text-xs text-muted-foreground">
+                  Automatically add Tax / GST on top of package price and show the full breakdown to customers.
+                </p>
+              </div>
+              <Switch
+                id="tax-enabled"
+                checked={formData.tax_enabled !== false}
+                onCheckedChange={(checked) => handleChange("tax_enabled" as any, checked)}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="tax-label">Tax Label</Label>
+                <Input
+                  id="tax-label"
+                  value={(formData.tax_label as string) ?? "GST"}
+                  onChange={(e) => handleChange("tax_label" as any, e.target.value)}
+                  placeholder="GST"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="tax-percent">Tax / GST Percentage (%)</Label>
+                <Input
+                  id="tax-percent"
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  max="50"
+                  value={formData.razorpay_gst_percent ?? "18"}
+                  onChange={(e) => handleChange("razorpay_gst_percent" as any, e.target.value)}
+                  placeholder="18"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="company-gstin">Company GSTIN / Tax ID (Optional)</Label>
+                <Input
+                  id="company-gstin"
+                  value={(formData.company_gstin as string) ?? ""}
+                  onChange={(e) => handleChange("company_gstin" as any, e.target.value.toUpperCase())}
+                  placeholder="e.g. 19ABCDE1234F1Z5"
+                />
+              </div>
+            </div>
           </CardContent>
         </Card>
 

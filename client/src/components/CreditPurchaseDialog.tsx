@@ -267,6 +267,8 @@ export function CreditPurchaseDialog({
     baseAmount?: string;
     gstPercent?: number;
     gstAmount?: string;
+    taxLabel?: string;
+    companyGstin?: string;
     amountPaise?: number;
     currencySymbol?: string;
   } | null>(null);
@@ -473,8 +475,10 @@ export function CreditPurchaseDialog({
               credits: data.credits,
               amount: String(data.amount),
               baseAmount: data.baseAmount ? String(data.baseAmount) : undefined,
-              gstPercent: typeof data.gstPercent === 'number' ? data.gstPercent : 18,
+              gstPercent: typeof data.gstPercent === 'number' ? data.gstPercent : 0,
               gstAmount: data.gstAmount ? String(data.gstAmount) : undefined,
+              taxLabel: data.taxLabel ? String(data.taxLabel) : 'GST',
+              companyGstin: data.companyGstin ? String(data.companyGstin) : undefined,
               amountPaise: data.amountPaise,
               currencySymbol: '₹',
             });
@@ -1386,14 +1390,20 @@ export function CreditPurchaseDialog({
                 )}
                 {packageData.gstAmount && (
                   <div className="flex justify-between">
-                    <span className="text-muted-foreground">GST ({packageData.gstPercent ?? 18}%):</span>
+                    <span className="text-muted-foreground">{packageData.taxLabel || 'GST'} ({packageData.gstPercent ?? 18}%):</span>
                     <span className="font-medium">
                       + {formatPrice(packageData.gstAmount, 2)}
                     </span>
                   </div>
                 )}
+                {packageData.companyGstin && (
+                  <div className="flex justify-between text-xs text-muted-foreground">
+                    <span>GSTIN:</span>
+                    <span className="font-mono">{packageData.companyGstin}</span>
+                  </div>
+                )}
                 <div className="flex justify-between border-t pt-2">
-                  <span className="font-medium text-foreground">Total Payable (incl. GST):</span>
+                  <span className="font-medium text-foreground">Total Payable{packageData.gstAmount ? ` (incl. ${packageData.taxLabel || 'GST'})` : ''}:</span>
                   <span className="text-lg font-bold">{formatPrice(packageData.amount, 2)}</span>
                 </div>
               </div>
@@ -1478,12 +1488,18 @@ export function CreditPurchaseDialog({
                 )}
                 {packageData.gstAmount && (
                   <div className="flex justify-between">
-                    <span className="text-muted-foreground">GST ({packageData.gstPercent ?? 18}%):</span>
+                    <span className="text-muted-foreground">{packageData.taxLabel || 'GST'} ({packageData.gstPercent ?? 18}%):</span>
                     <span>+ {formatPrice(packageData.gstAmount, 2)}</span>
                   </div>
                 )}
+                {packageData.companyGstin && (
+                  <div className="flex justify-between text-xs text-muted-foreground">
+                    <span>GSTIN:</span>
+                    <span className="font-mono">{packageData.companyGstin}</span>
+                  </div>
+                )}
                 <div className="flex justify-between border-t pt-2 font-bold">
-                  <span>Total Payable (incl. GST):</span>
+                  <span>Total Payable{packageData.gstAmount ? ` (incl. ${packageData.taxLabel || 'GST'})` : ''}:</span>
                   <span>{formatPrice(packageData.amount, 2)}</span>
                 </div>
               </div>
